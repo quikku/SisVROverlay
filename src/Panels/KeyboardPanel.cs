@@ -29,7 +29,7 @@ public sealed class KeyboardPanel : Panel
 
     public bool PcMode { get; private set; }
     /// <summary>PC 以外の出力先の名前（ヘッダーの「出力」ボタンに出す）</summary>
-    public static string SendName => App.Config.Output.SendTo == "tts" ? "TTS" : "Chatbox";
+    public static string SendName => App.Config.Output.UseTts ? "TTS" : "Chatbox";
     public override string Title => "キーボード";
 
     bool _placed;
@@ -123,7 +123,7 @@ public sealed class KeyboardPanel : Panel
         right -= 64 + Gap;
         _header.Add(new UiButton { Id = "clear", Label = PcMode ? "半/全" : "全消去", Icon = PcMode ? "language" : "delete_sweep", Rect = new SKRect(right - 120, y, right, y + h) });
         right -= 120 + Gap;
-        string modeIcon = PcMode ? "computer" : App.Config.Output.SendTo == "tts" ? "record_voice_over" : "chat";
+        string modeIcon = PcMode ? "computer" : App.Config.Output.UseTts ? "record_voice_over" : "chat";
         _header.Add(new UiButton { Id = "mode", Label = PcMode ? "出力: PC" : "出力: " + SendName, Icon = modeIcon, Rect = new SKRect(right - 220, y, right, y + h), Active = PcMode });
         right -= 220 + Gap;
         _header.Add(new UiButton { Id = "lock", Label = "ロック", Icon = Locked ? "lock" : "lock_open", Rect = new SKRect(right - 100, y, right, y + h), Active = Locked });
@@ -531,15 +531,11 @@ public sealed class KeyboardPanel : Panel
             return;
         }
         if (text.Length == 0) return;
-        if (App.Config.Output.SendTo == "tts")
+        if (App.Config.Output.UseTts)
         {
             // vrc_osc.py へ送って読み上げる（届かなければ Chatbox だけ）
             ShowNotice("送信中…", false);
-            _ = Task.Run(async () =>
-            {
-                var (ok, msg) = await App.Output.SendToTtsAsync(text);
-                App.Post(() => App.Notify(msg, !ok));
-            });
+            SendTts(text);
             return;
         }
         try
@@ -552,6 +548,23 @@ public sealed class KeyboardPanel : Panel
             Log.Warn("Chatboxへの送信に失敗: " + e.Message);
             App.Notify("送信できません", true);
         }
+    }
+
+    async void SendTts(string text)
+    {
+        (bool ok, string msg) r;
+        // 別スレッドで動かす（プロキシの自動検出などで待たされても、VR の表示を止めない）
+        try { r = await Task.Run(() => App.Output.SendToTtsAsync(text)); }
+        catch (Exception e)
+        {
+            Log.Warn("TTSへの送信に失敗: " + e.Message);
+            r = (false, "送信できません");
+        }
+        App.Post(() =>
+        {
+            if (!r.ok) _engine.Restore(text);
+            App.Notify(r.msg, !r.ok);
+        });
     }
 
     // ── 候補の並べ方 ──
