@@ -21,12 +21,14 @@ public abstract class CapturePanel : Panel
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+cbuffer Turn : register(b1) { float4 turn; };
 VSOut VS(uint id : SV_VertexID)
 {
     VSOut o;
     float2 uv = float2((id << 1) & 2, id & 2);
-    o.uv = uv;
     o.pos = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    for (int i = 0; i < (int)turn.x; i++) uv = float2(uv.y, 1 - uv.x);
+    o.uv = uv;
     return o;
 }
 float4 PS(VSOut i) : SV_Target
@@ -47,11 +49,13 @@ float4 PSQ(VSOut i) : SV_Target
     return tex.Sample(smp, i.uv);
 }";
     // ↑ 取り込んだ画像はアルファが不定なので不透明にしている（HLSL内に日本語を書くとコンパイラが誤読する）
+    //   VS の turn.x は、回転したモニターの画像を表示の向きに戻す回数（90度ずつ）
     //   VSQ/PSQ はマウスカーソルを rc（NDC の左上と右下）の位置にアルファ付きで重ねる
 
     static ID3D11VertexShader? _vs;
     static ID3D11PixelShader? _ps;
     static ID3D11SamplerState? _sampler;
+    static ID3D11Buffer? _turnCb;
     static ID3D11VertexShader? _vsQuad;
     static ID3D11PixelShader? _psQuad;
     static ID3D11Buffer? _quadCb;
@@ -65,8 +69,9 @@ float4 PSQ(VSOut i) : SV_Target
 
     protected readonly DesktopConfig Cfg;
 
-    /// <summary>取り込んだ画像を置くテクスチャ（取り込み元と同じ大きさ）</summary>
+    /// <summary>取り込んだ画像を置くテクスチャ（取り込み元と同じ大きさ。90度・270度のモニターでは縦横が逆）</summary>
     protected ID3D11Texture2D? Source;
+    int _turns;
     ID3D11ShaderResourceView? _srcView;
     ID3D11RenderTargetView? _rtv;
     protected int SrcW, SrcH;
@@ -101,6 +106,7 @@ float4 PSQ(VSOut i) : SV_Target
             _vs = Gpu.Device.CreateVertexShader(vsCode.Span);
             _ps = Gpu.Device.CreatePixelShader(psCode.Span);
             _sampler = Gpu.Device.CreateSamplerState(SamplerDescription.LinearClamp);
+            _turnCb = Gpu.Device.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer, ResourceUsage.Default));
             _vsQuad = Gpu.Device.CreateVertexShader(Compiler.Compile(Shader, "VSQ", "capture.hlsl", "vs_5_0").Span);
             _psQuad = Gpu.Device.CreatePixelShader(Compiler.Compile(Shader, "PSQ", "capture.hlsl", "ps_5_0").Span);
             _quadCb = Gpu.Device.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer, ResourceUsage.Default));
@@ -133,15 +139,20 @@ float4 PSQ(VSOut i) : SV_Target
 
     protected bool IsOpen => _rtv != null;
 
-    /// <summary>取り込み元の大きさが決まったら呼ぶ。テクスチャとツールバーを作り直す</summary>
-    protected void SetupOutput(int srcW, int srcH)
+    /// <summary>
+    /// 取り込み元の大きさ（表示される向きで）が決まったら呼ぶ。テクスチャとツールバーを作り直す。
+    /// turns は、届く画像を表示の向きに戻すのに90度の回転が何回要るか
+    /// </summary>
+    protected void SetupOutput(int srcW, int srcH, int turns = 0)
     {
         srcW = Math.Max(1, srcW);
         srcH = Math.Max(1, srcH);
-        if (srcW == SrcW && srcH == SrcH && _rtv != null) return;
+        if (srcW == SrcW && srcH == SrcH && turns == _turns && _rtv != null) return;
         ReleaseOutput();
         SrcW = srcW;
         SrcH = srcH;
+        _turns = turns;
+        bool sideways = turns % 2 == 1;
         float scale = Math.Min(1f, Cfg.MaxTextureWidth / (float)srcW);
         _outW = Math.Max(64, (int)(srcW * scale));
         _outH = Math.Max(64, (int)(srcH * scale));
@@ -149,7 +160,7 @@ float4 PSQ(VSOut i) : SV_Target
 
         Source = Gpu.Device.CreateTexture2D(new Texture2DDescription
         {
-            Width = (uint)srcW, Height = (uint)srcH, MipLevels = 1, ArraySize = 1,
+            Width = (uint)(sideways ? srcH : srcW), Height = (uint)(sideways ? srcW : srcH), MipLevels = 1, ArraySize = 1,
             Format = Format.B8G8R8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
             Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
         });
@@ -217,7 +228,8 @@ float4 PSQ(VSOut i) : SV_Target
     {
         if (!Visible || !IsOpen) return;
         if (now < _nextCapture) return;
-        _nextCapture = now + 1.0 / Math.Max(1, Cfg.MaxFps);
+        // 次の時刻は、前の予定から数える。今から数えると、表示の周期に合わせて毎回遅れ、60 の設定でも 90Hz では 45 回になる
+        _nextCapture = Math.Max(_nextCapture + 1.0 / Math.Max(1, Cfg.MaxFps), now);
         PollSource();
         PollCursor();
     }
@@ -296,6 +308,9 @@ float4 PSQ(VSOut i) : SV_Target
             ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
             ctx.IASetInputLayout(null);
             ctx.VSSetShader(_vs);
+            var turn = new Vector4(_turns, 0, 0, 0);
+            ctx.UpdateSubresource(in turn, _turnCb!);
+            ctx.VSSetConstantBuffer(1, _turnCb);
             ctx.PSSetShader(_ps);
             ctx.PSSetShaderResource(0, _srcView);
             ctx.PSSetSampler(0, _sampler);

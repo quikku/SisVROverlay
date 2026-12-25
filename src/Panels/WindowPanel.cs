@@ -47,6 +47,7 @@ public sealed class WindowPanel : CapturePanel
             _capture = new WindowCapture(_hwnd);
             _capture.Closed += () => App.Post(() =>
             {
+                if (IsClosed) return; // パネルを先に閉じていたら知らせない
                 App.Notify("閉じられました");
                 Close();
             });

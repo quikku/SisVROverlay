@@ -54,6 +54,7 @@ public sealed class DesktopPanel : CapturePanel
         }
         if (Monitor >= _monitorCount || Monitor < 0) Monitor = 0;
 
+        int turns;
         try
         {
             Gpu.Adapter.EnumOutputs((uint)Monitor, out var output).CheckError();
@@ -62,6 +63,8 @@ public sealed class DesktopPanel : CapturePanel
             {
                 _monitor = output.Description.DesktopCoordinates;
                 _dup = output1.DuplicateOutput(Gpu.Device);
+                // 縦置きなど回転したモニターでも、画像は回転前の向きで届く
+                turns = _dup.Description.Rotation switch { ModeRotation.Rotate90 => 1, ModeRotation.Rotate180 => 2, ModeRotation.Rotate270 => 3, _ => 0 };
             }
         }
         catch (Exception e)
@@ -72,9 +75,9 @@ public sealed class DesktopPanel : CapturePanel
         }
 
         int w = _monitor.Right - _monitor.Left, h = _monitor.Bottom - _monitor.Top;
-        SetupOutput(w, h);
+        SetupOutput(w, h, turns);
         BuildToolbar();
-        Log.Info($"モニター{Monitor + 1}: {w}x{h}");
+        Log.Info($"モニター{Monitor + 1}: {w}x{h}" + (turns > 0 ? $" 回転 {turns * 90}度" : ""));
         return true;
     }
 
