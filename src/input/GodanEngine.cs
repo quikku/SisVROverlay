@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace GodanOverlay.Input;
 
 /// <summary>
@@ -131,12 +133,10 @@ public sealed class GodanEngine
         Changed?.Invoke();
     }
 
-    static string DropLast(string s)
-    {
-        var runes = s.EnumerateRunes().ToList();
-        runes.RemoveAt(runes.Count - 1);
-        return string.Concat(runes.Select(r => r.ToString()));
-    }
+    /// <summary>文字の境目の位置（先頭と末尾を含む）。絵文字や「𩸽」のように char 2つ以上でできた文字の途中は含まない</summary>
+    public static int[] Boundaries(string s) => [.. StringInfo.ParseCombiningCharacters(s), s.Length];
+
+    static string DropLast(string s) => s[..Boundaries(s)[^2]];
 
     /// <summary>小文字・濁点・半濁点の切り替え（未確定の最後の文字）</summary>
     public void CycleSmall()
@@ -179,17 +179,26 @@ public sealed class GodanEngine
     /// </summary>
     public void MoveCaret(int index)
     {
+        int caret = Caret;
         if (Converting) CommitConversion();
         FlushPendingN();
-        var full = Committed + Composing + After;
-        index = Math.Clamp(index, 0, full.Length);
-        if (index > 0 && index < full.Length && char.IsLowSurrogate(full[index])) index--; // 絵文字の途中で切らない
+        if (index >= caret) index += Caret - caret; // 待っていた n が「ん」になった分、後ろの位置がずれる
+        var full = Buffer;
+        index = Boundaries(full).Last(b => b <= Math.Max(0, index)); // 絵文字の途中で切らない
         if (index == Committed.Length + Composing.Length && Composing.Length == 0) return;
         Committed = full[..index];
         Composing = "";
         After = full[index..];
         AutoCandidates.Clear();
         Changed?.Invoke();
+    }
+
+    /// <summary>カーソルを1文字だけ動かす（dir は -1 が左、+1 が右）</summary>
+    public void StepCaret(int dir)
+    {
+        CommitComposing(); // 待っていた n が「ん」になると位置が変わるので、数える前に確定しておく
+        var stops = Boundaries(Buffer);
+        MoveCaret(dir < 0 ? stops.LastOrDefault(b => b < Caret) : stops.FirstOrDefault(b => b > Caret, Caret));
     }
 
     /// <summary>未確定の文字を、変換せずにそのまま確定する（IME の Enter と同じ）</summary>

@@ -437,8 +437,8 @@ public sealed class KeyboardPanel : Panel
                 return;
             case "q:bs": DoBackspace(); return;
             case "q:esc": if (_engine.Converting) _engine.Backspace(); return; // 変換前のひらがなに戻す
-            case "q:left": _engine.MoveCaret(_engine.Caret - 1); return;
-            case "q:right": _engine.MoveCaret(_engine.Caret + 1); return;
+            case "q:left": _engine.StepCaret(-1); return;
+            case "q:right": _engine.StepCaret(+1); return;
             case "q:tab" or "q:del" or "q:up" or "q:down" or "q:kanji" or "q:nonconvert": return;
         }
         string text = _mods.Contains("shift") ? k.ChatShift ?? ToFullWidth(k.ShiftLabel ?? k.Label) : k.Chat ?? k.Label;
@@ -554,20 +554,23 @@ public sealed class KeyboardPanel : Panel
         if (_engine.Converting)
         {
             // 1段目: 文節（選択中の候補）、2段目: 選んだ文節の候補
+            var labels = _engine.Segments.Select((seg, s) =>
+                seg.Candidates.Count > _engine.SegmentChoice[s] ? seg.Candidates[_engine.SegmentChoice[s]] : seg.Input).ToArray();
+            _focusSeg = Math.Min(_focusSeg, labels.Length - 1);
+
+            // 1段に入りきらないときは前の方を省く。選んでいる文節は必ず出し、その前と次もできるだけ出す（押して移れるように）
+            bool Fits(int from, int to) => labels[from..(to + 1)].Sum(l => CandWidth(l) + CandGap) - CandGap <= W - Pad * 2;
+            int first = 0, next = Math.Min(_focusSeg + 1, labels.Length - 1);
+            while (first < _focusSeg && !Fits(first, _focusSeg)) first++;
+            while (first < _focusSeg - 1 && !Fits(first, next)) first++;
+
             float x = Pad;
-            for (int s = 0; s < _engine.Segments.Count; s++)
-            {
-                var seg = _engine.Segments[s];
-                var label = seg.Candidates.Count > _engine.SegmentChoice[s] ? seg.Candidates[_engine.SegmentChoice[s]] : seg.Input;
-                if (!Place(ref x, top, label, "seg:" + s, s == _focusSeg)) break;
-            }
+            for (int s = first; s < labels.Length; s++)
+                if (!Place(ref x, top, labels[s], "seg:" + s, s == _focusSeg)) break;
             x = Pad;
-            if (_focusSeg < _engine.Segments.Count)
-            {
-                var cands = _engine.Segments[_focusSeg].Candidates;
-                for (int c = 0; c < cands.Count; c++)
-                    if (!Place(ref x, top + CandRowH + Gap, cands[c], $"cand:{_focusSeg}:{c}", c == _engine.SegmentChoice[_focusSeg])) break;
-            }
+            var cands = _engine.Segments[_focusSeg].Candidates;
+            for (int c = 0; c < cands.Count; c++)
+                if (!Place(ref x, top + CandRowH + Gap, cands[c], $"cand:{_focusSeg}:{c}", c == _engine.SegmentChoice[_focusSeg])) break;
         }
         else
         {
@@ -584,13 +587,16 @@ public sealed class KeyboardPanel : Panel
         }
     }
 
+    const int CandGap = 8;
+
+    float CandWidth(string label) => Math.Clamp(Ui.Measure(label, 30, true) + 36, 72, W - Pad * 2);
+
     bool Place(ref float x, float y, string label, string id, bool active)
     {
-        float w = Math.Max(72, Ui.Measure(label, 30, true) + 36);
-        w = Math.Min(w, W - Pad * 2);
+        float w = CandWidth(label);
         if (x + w > W - Pad) return false;
         _cands.Add(new UiButton { Id = id, Label = label, Rect = new SKRect(x, y, x + w, y + CandRowH), Active = active });
-        x += w + 8;
+        x += w + CandGap;
         return true;
     }
 
@@ -782,16 +788,15 @@ public sealed class KeyboardPanel : Panel
             return;
         }
         if (text.Length == 0 && pending.Length == 0) return;
-        // 長いときはカーソルが見えるように前を削る（確定済みの方から）
-        string committed = _engine.Committed, composing = _engine.Composing, after = _engine.After;
+        // 長いときはカーソルが見えるように前を削る（確定済みの方から）。絵文字の途中では切らない
+        string before = _engine.Committed + _engine.Composing, after = _engine.After;
+        var stops = GodanEngine.Boundaries(before);
         float maxW = r.Width - 40 - Ui.Measure(pending, size, true);
-        int skip = 0;
-        while (Ui.Measure(committed + composing, size) > maxW && committed.Length + composing.Length > 1)
-        {
-            if (committed.Length > 0) committed = committed[1..];
-            else composing = composing[1..];
-            skip++;
-        }
+        int cut = 0;
+        while (cut < stops.Length - 2 && Ui.Measure(before[stops[cut]..], size) > maxW) cut++;
+        int skip = stops[cut];
+        string committed = _engine.Committed[Math.Min(skip, _engine.Committed.Length)..];
+        string composing = _engine.Composing[Math.Max(0, skip - _engine.Committed.Length)..];
         float x0 = r.Left + 20, x = x0;
         using var clip = new SKAutoCanvasRestore(c);
         c.ClipRect(new SKRect(r.Left + 4, r.Top, r.Right - 8, r.Bottom));
@@ -813,14 +818,13 @@ public sealed class KeyboardPanel : Panel
         if (after.Length > 0) Ui.TextLeft(c, after, caretX + 4, r.MidY, size, Ui.Text);
 
         // 押してカーソルを移せる位置（文字の境目）
-        string before = committed + composing;
-        for (int k = 0; k <= before.Length; k++)
-            _caretStops.Add((x0 + Ui.Measure(before[..k], size), skip + k));
-        for (int k = 1; k <= after.Length; k++)
+        foreach (int k in stops[cut..])
+            _caretStops.Add((x0 + Ui.Measure(before[skip..k], size), k));
+        foreach (int k in GodanEngine.Boundaries(after)[1..])
         {
             float ax = caretX + 4 + Ui.Measure(after[..k], size);
             if (ax > r.Right) break;
-            _caretStops.Add((ax, skip + before.Length + k));
+            _caretStops.Add((ax, before.Length + k));
         }
 
         if (_notice.Length > 0)
@@ -866,7 +870,13 @@ public sealed class KeyboardPanel : Panel
         _popup.Flush();
     }
 
-    protected override void OnHide() => _popup.Hide();
+    protected override void OnHide()
+    {
+        // 押したまま消えたら、押していなかったことにする（⌫ などの繰り返しが、見えないまま続いてしまう）
+        Array.Clear(_pressed);
+        Array.Clear(_caretDrag);
+        _popup.Hide();
+    }
 
     public override void Dispose()
     {

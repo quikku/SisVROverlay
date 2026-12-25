@@ -64,7 +64,8 @@ public static class Ui
 
     static SKTypeface FaceFor(string element, SKTypeface main, bool bold)
     {
-        int cp = Rune.GetRuneAt(element, 0).Value;
+        // 途中で切られた通知などには絵文字の片割れだけが残っていることがあるので、文字として読めなくても落ちないようにする
+        int cp = (Rune.TryGetRuneAt(element, 0, out var rune) ? rune : Rune.ReplacementChar).Value;
         // 絵文字（異体字セレクタや ZWJ でつながったものを含む）は絵文字のフォントで描く
         bool emoji = cp >= 0x1F000 || element.Contains('\uFE0F') || element.Contains('\u200D')
                      || (cp >= 0x2600 && cp <= 0x27BF && !main.ContainsGlyph(cp));
@@ -144,15 +145,18 @@ public static class Ui
         if (string.IsNullOrEmpty(text)) return;
         // 改行は1行にまとめる
         text = text.Replace("\r", "").Replace('\n', ' ');
-        if (Measure(text, size, bold) > maxWidth)
-        {
-            var els = new List<string>();
-            var e = StringInfo.GetTextElementEnumerator(text);
-            while (e.MoveNext()) els.Add((string)e.Current);
-            while (els.Count > 1 && Measure(string.Concat(els) + "…", size, bold) > maxWidth) els.RemoveAt(els.Count - 1);
-            text = string.Concat(els) + "…";
-        }
+        if (Measure(text, size, bold) > maxWidth) text = Ellipsize(text, size, maxWidth, bold);
         TextLeft(c, text, x, midY, size, color, bold);
+    }
+
+    /// <summary>幅に収まるまで末尾の文字を削り、「…」を付ける</summary>
+    static string Ellipsize(string text, float size, float maxWidth, bool bold)
+    {
+        var els = new List<string>();
+        var e = StringInfo.GetTextElementEnumerator(text);
+        while (e.MoveNext()) els.Add((string)e.Current);
+        while (els.Count > 1 && Measure(string.Concat(els) + "…", size, bold) > maxWidth) els.RemoveAt(els.Count - 1);
+        return string.Concat(els) + "…";
     }
 
     /// <summary>幅に収まるように折り返す。maxLines を超える分は最後の行の末尾を「…」にする</summary>
@@ -176,9 +180,7 @@ public static class Ui
         if (lines.Count > maxLines)
         {
             lines = lines.Take(maxLines).ToList();
-            var last = lines[^1];
-            while (last.Length > 1 && Measure(last + "…", size, bold) > maxWidth) last = last[..^1];
-            lines[^1] = last + "…";
+            lines[^1] = Ellipsize(lines[^1], size, maxWidth, bold);
         }
         return lines;
     }
