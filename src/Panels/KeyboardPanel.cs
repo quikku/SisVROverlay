@@ -136,11 +136,11 @@ public sealed class KeyboardPanel : Panel
         _cfg.Style = _cfg.Style switch { "godan" => "flick", "flick" => "qwerty", _ => "godan" };
         _mods.Clear();
         // QWERTY は横に広いので作り直す。1ピクセルあたりの大きさは変えない
-        float metersPerPixel = WidthMeters / PixW;
         if (PixW != W)
         {
+            float k = (float)W / PixW;
             Resize(W, H);
-            SetWidth(metersPerPixel * W);
+            ScaleWidth(k);
         }
         _engine.SetLayout(Layout);
         BuildKeys();
