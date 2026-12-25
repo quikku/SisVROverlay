@@ -401,7 +401,7 @@ public sealed class MenuPanel : Panel
         foreach (var b in _buttons)
         {
             bool hover = (_hover[0] is { } a && b.Contains(a)) || (_hover[1] is { } d && b.Contains(d));
-            bool pressed = _pressed[0] == b || _pressed[1] == b;
+            bool pressed = _pressed[0]?.Id == b.Id || _pressed[1]?.Id == b.Id; // ボタンは描くたびに作り直しているので Id で比べる
             if (b.Id.StartsWith("w:"))
             {
                 // ウィンドウの行は文字を自前で描くので枠だけ

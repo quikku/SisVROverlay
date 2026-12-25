@@ -28,6 +28,8 @@ public static class Program
         public readonly Queue<(long ms, Panel panel, Vector2 px)> History = new();
         /// <summary>押した瞬間の、実際の位置と押したことにした位置の差。押している間の位置からも引く</summary>
         public Vector2 PressOffset;
+        /// <summary>押している間、最後に指していた位置</summary>
+        public Vector2 PressedPx;
     }
 
     /// <summary>トリガーを引くと手が動いて狙いがずれるので、少し前に指していた位置を押した位置にする</summary>
@@ -49,9 +51,12 @@ public static class Program
         return meters <= 0.03f ? f : px;
     }
 
+    /// <summary>二重起動を防ぐ。起動している間ずっと持っておく</summary>
+    static Mutex? _single;
+
     public static int Main(string[] args)
     {
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch (IOException) { } // コンソールなしで起動されたとき
         Log.Info("GODAN Overlay 起動");
 
         if (args.Contains("--diag")) return Diag();
@@ -62,18 +67,23 @@ public static class Program
         bool registerMode = args.Contains("--register") || args.Contains("--unregister");
 
         // 二重起動すると、片方が SteamVR への接続で固まったときにもう片方も道連れになる
-        using var single = new Mutex(false, @"Local\vrcirodori.godan_overlay");
         if (!registerMode)
         {
             bool first;
-            // 起動し直しのときは前のプロセスが終わるのを少し待つ
-            try { first = single.WaitOne(args.Contains("--restarted") ? 10000 : 0); }
+            try
+            {
+                _single = new Mutex(false, @"Local\vrcirodori.godan_overlay");
+                // 起動し直しのときは前のプロセスが終わるのを少し待つ
+                first = _single.WaitOne(args.Contains("--restarted") ? 10000 : 0);
+            }
             catch (AbandonedMutexException) { first = true; }
+            catch (UnauthorizedAccessException) { first = false; } // 管理者として起動しているものは、一般の権限からは開けない
             if (!first)
             {
                 Log.Info("すでに起動しています。こちらは終了します");
                 return 0;
             }
+            DisableConsoleSelection();
         }
 
         if (!InitOpenVR(waitForSteamVR: !args.Contains("--no-wait"), args)) return 1;
@@ -95,6 +105,25 @@ public static class Program
             OpenVR.Shutdown();
             Log.Info("終了");
         }
+    }
+
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint mode);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint mode);
+
+    /// <summary>
+    /// コンソールの窓をクリックすると文字の選択（簡易編集モード）が始まり、終わるまでログの出力が待たされてアプリごと止まる。
+    /// VR の中のデスクトップのパネルから窓に触れただけでも起きるので、クリックでは選択が始まらないようにする
+    /// </summary>
+    static void DisableConsoleSelection()
+    {
+        const uint quickEdit = 0x40, extendedFlags = 0x80;
+        var input = GetStdHandle(-10 /* STD_INPUT_HANDLE */);
+        if (!GetConsoleMode(input, out uint mode)) return;
+        SetConsoleMode(input, (mode & ~quickEdit) | extendedFlags);
+        // 起動元のコンソールの設定を戻す（Ctrl+C のときは ProcessExit が来ない）
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => SetConsoleMode(input, mode);
+        Console.CancelKeyPress += (_, _) => SetConsoleMode(input, mode);
     }
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -523,15 +552,15 @@ public static class Program
         // 押している間は板の外にはみ出しても同じパネルが受け取る（フリック・ドラッグ用）
         if (hi.Pressed is { } pr)
         {
-            pr.Project(origin, dir, out var px, out _, out _);
-            px -= hi.PressOffset;
+            // パネルの面と交わらない向きまで振ったときは、最後に指していた位置のままにする
+            if (pr.Project(origin, dir, out var px, out _, out _)) hi.PressedPx = px - hi.PressOffset;
             if (hs.Click)
             {
-                pr.OnDrag(hand, px);
+                pr.OnDrag(hand, hi.PressedPx);
                 ShowPointer(hi, pr, origin, dir, eye, pressed: true);
                 return;
             }
-            pr.OnRelease(hand, px);
+            pr.OnRelease(hand, hi.PressedPx);
             hi.Pressed = null;
         }
 
@@ -570,6 +599,7 @@ public static class Program
         {
             var pressPx = StablePressPoint(hi, best, bestPx);
             hi.PressOffset = bestPx - pressPx;
+            hi.PressedPx = pressPx;
             hi.Pressed = best;
             best.OnPress(hand, pressPx);
         }

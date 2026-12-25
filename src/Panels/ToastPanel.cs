@@ -33,6 +33,8 @@ public sealed class ToastPanel : Panel
     public override void Update(double now, double dt)
     {
         _now = now;
+        // 時計の手のコントローラーが変わったら付け直す
+        if (Visible && OnWatch && App.Watch.Device != _device) MarkTransformDirty();
         if (_current != null && now < _until) return;
         if (Display == "off") _queue.Clear();
         if (_queue.TryDequeue(out var next))
@@ -50,8 +52,6 @@ public sealed class ToastPanel : Panel
             _current = null;
             Hide();
         }
-        // 時計の手のコントローラーが変わったら付け直す
-        if (Visible && OnWatch && App.Watch.Device != _device) MarkTransformDirty();
     }
 
     protected override void ApplyTransform()
