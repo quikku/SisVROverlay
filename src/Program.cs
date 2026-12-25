@@ -410,7 +410,6 @@ public static class Program
             foreach (var p in App.Panels) p.Dispose();
             App.Toast?.Dispose();
             foreach (var h in hands) { h.Laser.Dispose(); h.Cursor.Dispose(); }
-            App.Config.Save();
             Gpu.Shutdown();
         }
     }

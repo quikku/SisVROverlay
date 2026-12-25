@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
 
@@ -52,10 +53,46 @@ public sealed class Config
         return def;
     }
 
+    /// <summary>前に保存したときの、こちらの設定。今の設定と違う項目は VR の中で変えたもの</summary>
+    JsonObject? _saved;
+
+    /// <summary>
+    /// ファイルに保存する。起動中に手で書き換えられた項目は、VR の中で変えていなければ、ファイルの方を残す（効くのは次の起動から）
+    /// </summary>
     public void Save()
     {
-        try { File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOpts)); }
+        try
+        {
+            var current = JsonSerializer.SerializeToNode(this, JsonOpts)!.AsObject();
+            var merged = current.DeepClone().AsObject();
+            if (_saved != null && File.Exists(FilePath))
+            {
+                var text = File.ReadAllText(FilePath);
+                try { KeepFileEdits(merged, _saved, JsonNode.Parse(text, null, FileOpts)!.AsObject()); }
+                catch (Exception e)
+                {
+                    Log.Warn($"設定ファイルが読めないので、控えを残して上書きします: {e.Message}");
+                    File.Copy(FilePath, FilePath + ".broken", true);
+                }
+            }
+            File.WriteAllText(FilePath, merged.ToJsonString(JsonOpts));
+            _saved = current;
+        }
         catch (Exception e) { Log.Error($"設定ファイルの保存に失敗: {e.Message}"); }
+    }
+
+    static readonly JsonDocumentOptions FileOpts = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+
+    /// <summary>VR の中で変えていない項目（saved と同じもの）を、ファイルに書いてあるとおりにする</summary>
+    static void KeepFileEdits(JsonObject current, JsonObject saved, JsonObject file)
+    {
+        foreach (var key in current.Select(p => p.Key).Union(file.Select(p => p.Key)).ToList())
+        {
+            if (current[key] is JsonObject c && saved[key] is JsonObject s && file[key] is JsonObject f) KeepFileEdits(c, s, f);
+            else if (!JsonNode.DeepEquals(current[key], saved[key])) continue; // VR の中で変えた
+            else if (file.ContainsKey(key)) current[key] = file[key]?.DeepClone();
+            else current.Remove(key); // 行ごと消してあれば、次の起動で既定値になる
+        }
     }
 }
 
