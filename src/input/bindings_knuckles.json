@@ -25,7 +25,12 @@
         },
         {
           "path": "/user/hand/left/input/grip",
-          "mode": "force_sensor",
+          "mode": "button",
+          "parameters": {
+            "force_input": "force",
+            "click_activate_threshold": "0.7",
+            "click_deactivate_threshold": "0.55"
+          },
           "inputs": {
             "click": {
               "output": "/actions/main/in/grab"
@@ -34,7 +39,12 @@
         },
         {
           "path": "/user/hand/right/input/grip",
-          "mode": "force_sensor",
+          "mode": "button",
+          "parameters": {
+            "force_input": "force",
+            "click_activate_threshold": "0.7",
+            "click_deactivate_threshold": "0.55"
+          },
           "inputs": {
             "click": {
               "output": "/actions/main/in/grab"
