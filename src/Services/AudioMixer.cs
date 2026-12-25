@@ -30,6 +30,7 @@ public sealed class AudioMixer
         {
             _enumerator ??= new MMDeviceEnumerator();
             _device?.Dispose();
+            _device = null; // 取り直せなかったとき（再生デバイスがないなど）に、破棄したものを使わないように
             _device = _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             MasterVolume = _device.AudioEndpointVolume.MasterVolumeLevelScalar;
             MasterMuted = _device.AudioEndpointVolume.Mute;
@@ -79,15 +80,23 @@ public sealed class AudioMixer
     public void SetMaster(float v)
     {
         if (_device == null) return;
-        _device.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(v, 0, 1);
-        MasterVolume = _device.AudioEndpointVolume.MasterVolumeLevelScalar;
+        try
+        {
+            _device.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(v, 0, 1);
+            MasterVolume = _device.AudioEndpointVolume.MasterVolumeLevelScalar;
+        }
+        catch (Exception e) { Log.Warn("音量を変えられません: " + e.Message); } // デバイスが外れた直後など
     }
 
     public void ToggleMasterMute()
     {
         if (_device == null) return;
-        _device.AudioEndpointVolume.Mute = !_device.AudioEndpointVolume.Mute;
-        MasterMuted = _device.AudioEndpointVolume.Mute;
+        try
+        {
+            _device.AudioEndpointVolume.Mute = !_device.AudioEndpointVolume.Mute;
+            MasterMuted = _device.AudioEndpointVolume.Mute;
+        }
+        catch (Exception e) { Log.Warn("ミュートを切り替えられません: " + e.Message); }
     }
 
     public void SetVolume(Entry e, float v)

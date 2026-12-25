@@ -64,6 +64,7 @@ public static class CursorImage
         y = ci.pt.y;
         if (!Cache.TryGetValue(ci.hCursor, out shape))
         {
+            if (Cache.Count >= 64) Cache.Clear(); // カーソルを次々に作るアプリ（ペイントソフトなど）でたまり続けないように
             try { shape = Render(ci.hCursor); }
             catch (Exception e) { Log.Warn("カーソルの絵を作れません: " + e.Message); }
             Cache[ci.hCursor] = shape;

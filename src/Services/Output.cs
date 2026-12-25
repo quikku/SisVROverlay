@@ -41,15 +41,20 @@ public sealed class Output
             Log.Warn("TTSの送信に失敗: " + why);
             return (vrcOk, vrcOk ? "Chatboxのみ送信" : "送信できません");
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+        catch (Exception e) // 繋がらないほか、応答が読めない、URL の書き間違いなど。どれでも必ず結果を返す
         {
             Log.Warn($"TTSサーバーに送れませんでした: {e.Message}");
-            if (_cfg.OscFallback)
+            if (!_cfg.OscFallback) return (false, "TTSに接続できません");
+            try
             {
                 SendChatbox(text);
                 return (true, "Chatboxのみ送信");
             }
-            return (false, "TTSに接続できません");
+            catch (Exception e2)
+            {
+                Log.Warn("Chatboxへの送信に失敗: " + e2.Message);
+                return (false, "送信できません");
+            }
         }
     }
 
