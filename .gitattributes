@@ -1,0 +1,2 @@
+# cmd は改行が LF だけのバッチを読み違える（run.bat が管理者での起動し直しを繰り返す）
+*.bat text eol=crlf
