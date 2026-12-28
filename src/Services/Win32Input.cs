@@ -93,12 +93,14 @@ public static class Win32Input
         if (vw <= 1 || vh <= 1) return;
         int ax = (int)Math.Round((x - vx) * 65535.0 / (vw - 1));
         int ay = (int)Math.Round((y - vy) * 65535.0 / (vh - 1));
-        if (Record != null) return;
+        if (Record != null) { RecordMoves?.Add((x, y)); return; }
         Send(Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, ax, ay));
     }
 
     /// <summary>確認用: null でなければマウスのボタンとホイールを送らずにここへ記録する</summary>
     public static List<string>? Record;
+    /// <summary>確認用: Record と一緒に使うと、カーソルを動かした先をここへ記録する</summary>
+    public static List<(int x, int y)>? RecordMoves;
 
     static void SendMouse(string name, uint flags, int data = 0)
     {

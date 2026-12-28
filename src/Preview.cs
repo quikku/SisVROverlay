@@ -295,6 +295,10 @@ public static class Preview
     /// <summary>タッチ操作がどのマウス操作になるか（実際には送らずに記録する）</summary>
     static void TouchTest(Panel p)
     {
+        App.Config.Desktop.TouchMode = false;
+        DragTest(p, "マウス", false);
+        App.Config.Desktop.TouchMode = true;
+        DragTest(p, "タッチでAを押しながら", true);
         Log.Info("タッチ入力: " + (Services.TouchInjector.Available ? "使える" : "使えない"));
         var c = new System.Numerics.Vector2(p.PixW / 2f, p.PixH / 3f);
         void Run(string name, Action act)
@@ -311,12 +315,59 @@ public static class Preview
             p.OnPress(Hand.Right, c); p.OnDrag(Hand.Right, c); p.OnRelease(Hand.Right, c);
             App.Input.Hands[(int)Hand.Right].RightClick = false;
         });
+        Run("Aを押しながら動かす（期待 LeftDown LeftUp）", () =>
+        {
+            App.Input.Hands[(int)Hand.Right].RightClick = true;
+            p.OnPress(Hand.Right, c);
+            App.Input.Hands[(int)Hand.Right].RightClick = false; // 途中でAを離しても選択を続ける
+            for (int i = 1; i <= 30; i++) { Thread.Sleep(11); p.OnDrag(Hand.Right, c + new System.Numerics.Vector2(0.004f * i * p.PixW / p.WidthMeters, 0)); }
+            p.OnRelease(Hand.Right, c);
+        });
         Run("離してからタップ", () => { p.OnPress(Hand.Right, c); p.OnRelease(Hand.Right, c); });
         Run("両手", () =>
         {
             p.OnPress(Hand.Right, c); p.OnPress(Hand.Left, c + new System.Numerics.Vector2(100, 0));
             p.OnDrag(Hand.Right, c); p.OnRelease(Hand.Right, c); p.OnRelease(Hand.Left, c);
         });
+    }
+
+    /// <summary>マウスで押したまま動かしたとき（範囲選択）の送られ方と、手ブレがどれだけ減るか（実際には送らずに記録する）</summary>
+    static void DragTest(Panel p, string mode, bool button)
+    {
+        var start = new System.Numerics.Vector2(p.PixW * 0.25f, p.PixH / 3f);
+        float mm = 0.001f * p.PixW / p.WidthMeters; // パネル上の 1mm のピクセル数
+        var rnd = new Random(1);
+        System.Numerics.Vector2 Shake(float size) => new System.Numerics.Vector2(rnd.NextSingle() - 0.5f, rnd.NextSingle() - 0.5f) * 2 * size * mm;
+        void Run(string name, Action act)
+        {
+            Services.Win32Input.Record = new();
+            Services.Win32Input.RecordMoves = new();
+            App.Input.Hands[(int)Hand.Right].RightClick = button;
+            act();
+            App.Input.Hands[(int)Hand.Right].RightClick = false;
+            var m = Services.Win32Input.RecordMoves;
+            int tail = Math.Min(20, m.Count);
+            int shake = m.TakeLast(tail).Max(v => v.y) - m.TakeLast(tail).Min(v => v.y);
+            Log.Info($"{mode} {name}: {string.Join(" ", Services.Win32Input.Record)} 動き {m.Count}回 {m[0]} → {m[^1]} 最後の縦ブレ {shake}px");
+            Services.Win32Input.Record = null;
+            Services.Win32Input.RecordMoves = null;
+        }
+        Run("クリック（手ブレ±2mm）", () =>
+        {
+            p.OnPress(Hand.Right, start);
+            for (int i = 0; i < 15; i++) { Thread.Sleep(11); p.OnDrag(Hand.Right, start + Shake(2)); }
+            p.OnRelease(Hand.Right, start);
+        });
+        Run("右へ200mm選択（手ブレ±3mm、離すとき下へ5mm）", () =>
+        {
+            p.OnPress(Hand.Right, start);
+            for (int i = 1; i <= 60; i++) { Thread.Sleep(11); p.OnDrag(Hand.Right, start + new System.Numerics.Vector2(200 * mm * i / 60, 0) + Shake(3)); }
+            var end = start + new System.Numerics.Vector2(200 * mm, 0);
+            for (int i = 0; i < 50; i++) { Thread.Sleep(11); p.OnDrag(Hand.Right, end + Shake(3)); }
+            for (int i = 1; i <= 4; i++) { Thread.Sleep(11); p.OnDrag(Hand.Right, end + new System.Numerics.Vector2(0, 5 * mm * i / 4)); }
+            p.OnRelease(Hand.Right, end);
+        });
+        Log.Info($"  期待する終わりの位置: 右へ {200 * mm:F0}px（パネルの px。1mm = {mm:F2}px）");
     }
 
     /// <summary>曲面の当たり判定の計算が合っているか（端を狙うと u が 0 と 1 になるか）</summary>

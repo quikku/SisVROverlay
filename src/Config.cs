@@ -146,7 +146,10 @@ public sealed class DesktopConfig
     public bool ShowCursor { get; set; } = true;
     /// <summary>描くカーソルの大きさ（PC の画面での大きさに対する倍率）</summary>
     public float CursorScale { get; set; } = 1.5f;
-    /// <summary>トリガーを Windows のタッチとして送る（false ならマウスの左ボタン）</summary>
+    /// <summary>
+    /// トリガーを Windows のタッチとして送る。押したまま動かすとスクロールになり、範囲選択は右クリックのボタンを押しながら動かす。
+    /// false ならマウスの左ボタンで、押したまま動かすと範囲選択やドラッグになる
+    /// </summary>
     public bool TouchMode { get; set; } = true;
 }
 

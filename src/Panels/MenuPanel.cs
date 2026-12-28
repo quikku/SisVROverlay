@@ -44,7 +44,7 @@ public sealed class MenuPanel : Panel
             Number("2回押しの間隔", () => c.Watch.DoublePressSeconds, v => c.Watch.DoublePressSeconds = v, 0.05f, 0.2f, 1.0f, v => $"{v:0.00}秒"),
             Choice("通知", ["watch", "hud", "off"], ["時計", "視界", "オフ"], () => c.Notifications.Display, v => c.Notifications.Display = v),
             Toggle("A／X で右クリック", () => c.Input.RightClickWithButton, v => c.Input.RightClickWithButton = v),
-            Toggle("タッチ操作", () => c.Desktop.TouchMode, v => c.Desktop.TouchMode = v),
+            Choice("押したまま動かす", ["mouse", "touch"], ["範囲選択", "スクロール"], () => c.Desktop.TouchMode ? "touch" : "mouse", v => c.Desktop.TouchMode = v == "touch"),
             Toggle("カーソル表示", () => c.Desktop.ShowCursor, v => c.Desktop.ShowCursor = v),
             Number("カーソルの大きさ", () => c.Desktop.CursorScale, v => c.Desktop.CursorScale = v, 0.25f, 0.5f, 4f, v => $"×{v:0.##}"),
             Toggle("レーザーでマウスを動かす", () => c.Desktop.MoveCursorOnHover, v => c.Desktop.MoveCursorOnHover = v),

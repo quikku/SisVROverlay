@@ -95,6 +95,12 @@ float4 PSQ(VSOut i) : SV_Target
     // 手前に出せないウィンドウへ、クリックを直接送っている間の送り先と、右クリックか
     readonly IntPtr[] _direct = new IntPtr[2];
     readonly bool[] _directRight = new bool[2];
+    // マウスで押したまま動かしている間（範囲選択など）の手ブレ補正
+    readonly DragSmoother[] _drag = [new(), new()];
+    // タッチのとき、右クリックのボタンを押しながらトリガーを引いた後、右クリックか範囲選択かがまだ決まっていない
+    readonly bool[] _undecided = new bool[2];
+    /// <summary>これだけ動かしたら右クリックではなく範囲選択にする。引いたときの手ブレで選択にならない大きさ</summary>
+    const float SelectStartMeters = 0.010f;
 
     protected CapturePanel(string key, string name, float widthMeters, DesktopConfig cfg) : base(key, name, 16, 16, widthMeters, 1)
     {
@@ -411,14 +417,20 @@ float4 PSQ(VSOut i) : SV_Target
         MoveCursor(px);
         // 右クリックのボタン（A / X）を押しながらなら、マウスの右ボタン
         bool right = App.Config.Input.RightClickWithButton && App.Input.Hands.Any(h => h.RightClick);
+        // タッチでは押したまま動かすとスクロールになるので、このボタンを押しながら動かしたときは範囲選択（左ドラッグ）にする。
+        // 動かさずに離せば右クリック
+        _undecided[i] = right && Cfg.TouchMode;
+        _drag[i].Start(px, _undecided[i] ? SelectStartMeters : DragSmoother.StartMeters);
         if (!reachable && DirectTarget != IntPtr.Zero)
         {
             // 他のウィンドウが手前にあって画面の位置では届かないので、そのウィンドウへ直接送る
             _direct[i] = WinApi.DeepestChildAt(DirectTarget, sp.x, sp.y);
             _directRight[i] = right;
+            if (_undecided[i]) return;
             WinApi.PostMouse(_direct[i], right ? WinApi.WM_RBUTTONDOWN : WinApi.WM_LBUTTONDOWN, sp.x, sp.y, right ? WinApi.MK_RBUTTON : WinApi.MK_LBUTTON);
             return;
         }
+        if (_undecided[i]) return;
         if (Cfg.TouchMode && !right && TouchInjector.Available)
         {
             var p = ToScreen(px);
@@ -440,12 +452,35 @@ float4 PSQ(VSOut i) : SV_Target
         }
     }
 
+    /// <summary>右クリックか範囲選択かが決まったので、押した位置でボタンを押す</summary>
+    void Decide(int i, bool right)
+    {
+        _undecided[i] = false;
+        var p = ToScreen(_drag[i].PressPx);
+        if (_direct[i] != IntPtr.Zero)
+        {
+            _directRight[i] = right;
+            WinApi.PostMouse(_direct[i], right ? WinApi.WM_RBUTTONDOWN : WinApi.WM_LBUTTONDOWN, p.x, p.y, right ? WinApi.MK_RBUTTON : WinApi.MK_LBUTTON);
+            return;
+        }
+        MoveCursor(_drag[i].PressPx);
+        if (right) { Win32Input.RightDown(); _rightDown[i] = true; }
+        else { Win32Input.LeftDown(); _mouseDown[i] = true; }
+    }
+
     public override void OnDrag(Hand hand, Vector2 px)
     {
         int i = (int)hand;
+        if (_undecided[i])
+        {
+            _drag[i].Move(px, WidthMeters / PixW);
+            if (!_drag[i].Moving) return;
+            Decide(i, right: false);
+            App.Input.Haptic(hand); // 選択が始まった合図
+        }
         if (_direct[i] != IntPtr.Zero)
         {
-            var dp = ToScreen(px);
+            var dp = ToScreen(_drag[i].Move(px, WidthMeters / PixW));
             WinApi.PostMouse(_direct[i], WinApi.WM_MOUSEMOVE, dp.x, dp.y, _directRight[i] ? WinApi.MK_RBUTTON : WinApi.MK_LBUTTON);
             return;
         }
@@ -458,21 +493,27 @@ float4 PSQ(VSOut i) : SV_Target
         if (_mouseDown[i] || _rightDown[i])
         {
             px = new Vector2(Math.Clamp(px.X, 0, _outW - 1), Math.Clamp(px.Y, 0, _outH - 1));
-            MoveCursor(px);
+            MoveCursor(_drag[i].Move(px, WidthMeters / PixW));
         }
     }
 
     public override void OnRelease(Hand hand, Vector2 px)
     {
         int i = (int)hand;
+        if (_undecided[i]) Decide(i, right: true);
         if (_direct[i] != IntPtr.Zero)
         {
-            var up = ToScreen(px);
+            var up = ToScreen(_drag[i].End(WidthMeters / PixW));
             WinApi.PostMouse(_direct[i], _directRight[i] ? WinApi.WM_RBUTTONUP : WinApi.WM_LBUTTONUP, up.x, up.y, 0);
             _direct[i] = IntPtr.Zero;
         }
         if (_touchDown[i]) { TouchInjector.Up(i); _touchDown[i] = false; }
-        if (_mouseDown[i]) { Win32Input.LeftUp(); _mouseDown[i] = false; }
+        if (_mouseDown[i])
+        {
+            MoveCursor(_drag[i].End(WidthMeters / PixW));
+            Win32Input.LeftUp();
+            _mouseDown[i] = false;
+        }
         if (_rightDown[i])
         {
             Win32Input.RightUp();
@@ -522,6 +563,7 @@ float4 PSQ(VSOut i) : SV_Target
         for (int i = 0; i < 2; i++)
         {
             if (_touchDown[i]) { TouchInjector.Up(i); _touchDown[i] = false; }
+            if (_undecided[i]) { _undecided[i] = false; _direct[i] = IntPtr.Zero; } // まだ何も押していない
             if (_direct[i] != IntPtr.Zero)
             {
                 WinApi.PostMouse(_direct[i], _directRight[i] ? WinApi.WM_RBUTTONUP : WinApi.WM_LBUTTONUP, 0, 0, 0);
